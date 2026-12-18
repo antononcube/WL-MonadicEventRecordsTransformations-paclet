@@ -7,8 +7,8 @@ PacletObject[
     "Creator" -> "Anton Antonov",
     "License" -> "MIT",
     "PublisherID" -> "AntonAntonov",
-    "Version" -> "1.0.1",
-    "WolframVersion" -> "12.1+",
+    "Version" -> "2.0.0",
+    "WolframVersion" -> "15.0+",
     "PrimaryContext" -> "AntonAntonov`MonadicEventRecordsTransformations`",
     "DocumentationURL" -> "https://resources.wolframcloud.com/PacletRepository/resources",
     "Extensions" -> {
