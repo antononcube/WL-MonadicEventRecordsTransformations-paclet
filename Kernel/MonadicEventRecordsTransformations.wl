@@ -76,10 +76,10 @@ ERTMonMakeContingencyMatrices::usage = "Make contingency matrices for the time s
 ERTMonMakeContingencyMatrix::usage = "Column bind the contingency matrices created with ERTMonMakeContingencyMatrices.";
 
 ERTMonProcessComputationSpecification::usage = "Process computations specifications. \
-The argument can be a file name string, a matrix, or a dataset.";
+The argument can be a file name string, a matrix, a tabular object, or a dataset.";
 
 ProcessComputationSpecification::usage = "Process computations specifications. \
-The argument can be a file name string, a matrix, or a dataset.";
+The argument can be a file name string, a matrix, a tabular object, or a dataset.";
 
 EmptyComputationSpecificationRow::usage = "Gives empty computation specification row.";
 
@@ -141,22 +141,44 @@ EmptyComputationSpecificationRow[] =
 (* Ingestion of transformation specifications                 *)
 (**************************************************************)
 
-Clear[GetAssociation];
-GetAssociation[compSpec_Dataset, colName_] := Normal[compSpec[All, colName]];
+Clear[DatasetToTabular, GetTabularRows, GetTabularColumn, GetTabularAssociations, GetTabularFromAssociations, GetTabularSelectRows, GetTabularSpecificationValue, GetAssociation];
+
+DatasetToTabular[ds_Dataset] :=
+    Block[{data = Normal[ds]},
+      Which[
+        AssociationQ[data] && VectorQ[Values[data], AssociationQ], Tabular[Values[data]],
+        ListQ[data] && VectorQ[data, AssociationQ], Tabular[data],
+        MatrixQ[data], Tabular[data],
+        True, $ERTMonFailure
+      ]
+    ];
+GetTabularRows[tbl_Tabular] := Values /@ Normal[tbl];
+GetTabularColumn[tbl_Tabular, colName_] := Normal[tbl[[All, colName]]];
+GetTabularAssociations[tbl_Tabular] := Normal[tbl];
+GetTabularFromAssociations[rows_List, colNames_List] := Tabular[Lookup[rows, colNames], colNames];
+GetTabularSelectRows[tbl_Tabular, pred_] :=
+    GetTabularFromAssociations[Select[GetTabularAssociations[tbl], pred], ColumnKeys[tbl]];
+GetTabularSpecificationValue[tbl_Tabular, specID_, colName_] :=
+    FirstCase[
+      GetTabularAssociations[tbl],
+      row_ /; row["SpecificationID"] === specID :> row[colName],
+      Missing["KeyAbsent", specID]
+    ];
+
+GetAssociation[compSpec_Tabular, colName_] := GetTabularColumn[compSpec, colName];
 
 Clear[ProcessComputationSpecification];
 ProcessComputationSpecification[fname_String] :=
     ProcessComputationSpecification[DeleteCases[Import[fname, "CSV"], {}]];
 
 ProcessComputationSpecification[ds_Dataset] :=
-    Block[{mat},
-      If[ AssociationQ[Normal[ds[1]]],
-        mat = Normal[ds[All,Values]];
-        If[ AssociationQ[mat], mat = Values[mat] ];
-        ProcessComputationSpecification[ Prepend[ mat, Keys[Normal[ds[1]]] ] ],
-        (*ELSE*)
-        $ERTMonFailure
-      ]
+    With[{tbl = DatasetToTabular[ds]},
+      If[tbl === $ERTMonFailure, $ERTMonFailure, ProcessComputationSpecification[tbl]]
+    ];
+
+ProcessComputationSpecification[tbl_Tabular] :=
+    Block[{colKeys=ColumnKeys[tbl]},
+        ProcessComputationSpecification[Prepend[GetTabularRows[tbl], colKeys]]
     ];
 
 ProcessComputationSpecification[compSpecArg_?MatrixQ] :=
@@ -176,16 +198,15 @@ ProcessComputationSpecification[compSpecArg_?MatrixQ] :=
       ];
 
       compSpec = Select[Rest[compSpec], Length[#] > 0 &];
-      compSpec =
-          Dataset[compSpec][All,
-            AssociationThread[compSpecColumnNames, #] &];
-      compSpec = Dataset[compSpec];
-      rowIDs =
-          StringRiffle[{##} /. "NULL" -> Nothing, "."] & @@@
-              Normal[Query[All, Values]@
-                  compSpec[All, {"Variable", "AggregationFunction"}]];
-      compSpec = Dataset[AssociationThread[rowIDs -> Normal[compSpec]]];
-      compSpec
+      compSpec = Tabular[compSpec, compSpecColumnNames];
+      rowIDs = StringRiffle[{##} /. "NULL" -> Nothing, "."] & @@@ GetTabularRows[compSpec[All, {"Variable", "AggregationFunction"}]];
+      GetTabularFromAssociations[
+        MapThread[
+          Join[<|"SpecificationID" -> #1|>, #2] &,
+          {rowIDs, GetTabularAssociations[compSpec]}
+        ],
+        Prepend[compSpecColumnNames, "SpecificationID"]
+      ]
     ];
 
 
@@ -227,8 +248,16 @@ ERTMonRemapEntitiesByGroups[ aEntityGroups : Association[ (_String -> {_String..
 
       aEntityToGroupID = Association @ Flatten @ KeyValueMap[ AssociationThread[ #2 -> #1 ]&, aEntityGroups ];
 
-      eventRecs = eventRecs[All, Join[ #, <| "EntityID" -> aEntityToGroupID[#EntityID] |> ]& ];
-      entityAttrs = Query[DeleteDuplicates] @ entityAttrs[All, Join[ #, <| "EntityID" -> aEntityToGroupID[#EntityID] |> ]& ];
+      eventRecs = GetTabularFromAssociations[
+        (Join[#, <| "EntityID" -> aEntityToGroupID[#EntityID] |>] &) /@ GetTabularAssociations[eventRecs],
+        ColumnKeys[eventRecs]
+      ];
+      entityAttrs = GetTabularFromAssociations[
+        DeleteDuplicates[
+          (Join[#, <| "EntityID" -> aEntityToGroupID[#EntityID] |>] &) /@ GetTabularAssociations[entityAttrs]
+        ],
+        ColumnKeys[entityAttrs]
+      ];
 
       ERTMonUnit[ xs, Join[ context, <| "eventRecords" -> eventRecs, "entityAttributes" -> entityAttrs |> ] ]
     ];
@@ -244,7 +273,24 @@ Clear[ERTMonSetComputationSpecification];
 ERTMonSetComputationSpecification[$ERTMonFailure] := $ERTMonFailure;
 ERTMonSetComputationSpecification[][___] := $ERTMonFailure;
 ERTMonSetComputationSpecification[xs_, context_] := $ERTMonFailure;
-ERTMonSetComputationSpecification[ds_Dataset][xs_, context_] := ERTMonUnit[ xs, Join[ context, <|"computationSpecification"->ds|> ] ];
+ERTMonSetComputationSpecification[tbl_Tabular][xs_, context_] :=
+    If[
+      MemberQ[ColumnKeys[tbl], "SpecificationID"],
+      ERTMonUnit[xs, Join[context, <|"computationSpecification" -> tbl|>]],
+      With[{processed = ProcessComputationSpecification[tbl]},
+        If[Head[processed] === Tabular,
+          ERTMonUnit[xs, Join[context, <|"computationSpecification" -> processed|>]],
+          $ERTMonFailure
+        ]
+      ]
+    ];
+ERTMonSetComputationSpecification[ds_Dataset][xs_, context_] :=
+    With[{processed = ProcessComputationSpecification[ds]},
+      If[Head[processed] === Tabular,
+        ERTMonUnit[xs, Join[context, <|"computationSpecification" -> processed|>]],
+        $ERTMonFailure
+      ]
+    ];
 ERTMonSetComputationSpecification[__][___] := $ERTMonFailure;
 
 
@@ -265,7 +311,7 @@ ERTMonSetEventRecords[][___] := $ERTMonFailure;
 ERTMonSetEventRecords[xs_, context_Association] := $ERTMonFailure;
 
 ERTMonSetEventRecords[data_?MatrixQ, colNames_?VectorQ][xs_, context_] :=
-    Block[{expectedColumnNames, pos, ds},
+      Block[{expectedColumnNames, pos, tbl},
 
       expectedColumnNames = {"EntityID", "LocationID", "ObservationTime", "Variable", "Value"};
 
@@ -274,10 +320,8 @@ ERTMonSetEventRecords[data_?MatrixQ, colNames_?VectorQ][xs_, context_] :=
 
         pos = Flatten @ Map[ Position[colNames, #]&, expectedColumnNames];
 
-        ds = Dataset[ data[[All, pos]] ];
-
-        ds = Dataset[ds[All, AssociationThread[expectedColumnNames, #] &]];
-        ERTMonUnit[ xs, Join[ context, <|"eventRecords"->ds|> ] ],
+        tbl = Tabular[data[[All, pos]], expectedColumnNames];
+        ERTMonUnit[ xs, Join[ context, <|"eventRecords"->tbl|> ] ],
 
         (*ELSE*)
         ERTMonSetEventRecords[""][]
@@ -285,12 +329,17 @@ ERTMonSetEventRecords[data_?MatrixQ, colNames_?VectorQ][xs_, context_] :=
     ];
 
 ERTMonSetEventRecords[data_Dataset][xs_, context_] :=
-    ERTMonSetEventRecords[ Normal@data[All, Values], Normal@Keys[data[1]] ][xs, context];
+    With[{tbl = DatasetToTabular[data]},
+      If[Head[tbl] === Tabular, ERTMonSetEventRecords[tbl][xs, context], $ERTMonFailure]
+    ];
+
+ERTMonSetEventRecords[tbl_Tabular][xs_, context_] :=
+    ERTMonSetEventRecords[GetTabularRows[tbl], ColumnKeys[tbl]][xs, context];
 
 ERTMonSetEventRecords[__][___] :=
     Block[{},
       Echo[
-        "It is expected to have (i) one argument that is a dataset with named columns," <>
+        "It is expected to have (i) one argument that is a tabular object or dataset with named columns," <>
             " or (ii) two arguments the first being a matrix, the second a list of corresponding column names." <>
                 "The column names are expected to include the names:" <>
             ToString["\"" <> # <> "\"" & /@ {"EntityID", "LocationID", "Variable", "Value", "ObservationTime"}],
@@ -309,7 +358,7 @@ ERTMonSetEntityAttributes[][___] := $ERTMonFailure;
 ERTMonSetEntityAttributes[xs_, context_Association] := $ERTMonFailure;
 
 ERTMonSetEntityAttributes[data_?MatrixQ, colNames_?VectorQ][xs_, context_] :=
-    Block[{expectedColumnNames, pos, ds},
+      Block[{expectedColumnNames, pos, tbl},
 
       expectedColumnNames = {"EntityID", "Attribute", "Value"};
 
@@ -318,11 +367,8 @@ ERTMonSetEntityAttributes[data_?MatrixQ, colNames_?VectorQ][xs_, context_] :=
 
         pos = Flatten @ Map[ Position[colNames, #]&, expectedColumnNames];
 
-        ds = Dataset[ data[[All, pos]] ];
-
-        ds = Dataset[ds[All, AssociationThread[expectedColumnNames, #] &]];
-
-        ERTMonUnit[ xs, Join[ context, <|"entityAttributes"->ds|> ] ],
+        tbl = Tabular[data[[All, pos]], expectedColumnNames];
+        ERTMonUnit[ xs, Join[ context, <|"entityAttributes"->tbl|> ] ],
 
         (*ELSE*)
         ERTMonSetEntityAttributes[""][]
@@ -330,12 +376,17 @@ ERTMonSetEntityAttributes[data_?MatrixQ, colNames_?VectorQ][xs_, context_] :=
     ];
 
 ERTMonSetEntityAttributes[data_Dataset][xs_, context_] :=
-    ERTMonSetEntityAttributes[ Normal@data[All, Values], Normal@Keys[data[1]] ][xs, context];
+    With[{tbl = DatasetToTabular[data]},
+      If[Head[tbl] === Tabular, ERTMonSetEntityAttributes[tbl][xs, context], $ERTMonFailure]
+    ];
+
+ERTMonSetEntityAttributes[tbl_Tabular][xs_, context_] :=
+    ERTMonSetEntityAttributes[GetTabularRows[tbl], ColumnKeys[tbl]][xs, context];
 
 ERTMonSetEntityAttributes[___][___] :=
     Block[{},
       Echo[
-        "It is expected to have (i) one argument that is a dataset with named columns," <>
+        "It is expected to have (i) one argument that is a tabular object or dataset with named columns," <>
             " or (ii) two arguments the first being a matrix, the second a list of corresponding column names." <>
                 "The column names are expected to be { \"EntityID\", \"Attribute\", \"Value\"}.",
         "ERTMonSetEntityAttributes:"
@@ -462,12 +513,12 @@ ERTMonReadData[___][__] := $ERTMonFailure;
 
 Clear[ERTMonProcessComputationSpecification];
 
-ERTMonProcessComputationSpecification[ arg:(_String|_?MatrixQ|_Dataset) ][xs_, context_Association] :=
+ERTMonProcessComputationSpecification[ arg:(_String|_?MatrixQ|_Dataset|_Tabular) ][xs_, context_Association] :=
     Block[{res},
 
       res = ProcessComputationSpecification[arg];
 
-      If[ TrueQ[Head[res] === Dataset],
+      If[ TrueQ[Head[res] === Tabular],
         ERTMonUnit[ res, context ],
         (*ELSE*)
         $ERTMonFailure
@@ -523,7 +574,7 @@ ERTMonComputeVariableStatistic[distFunc_][xs_, context_] :=
 
       distributions =
           Association @
-              Map[ # -> distFunc[Map[#["Value"] &, Flatten[Values[KeySelect[context["entityVariableRecordGroups"], MatchQ[{_, #}]]]]]]&, ivRowSpecIDs];
+          Map[ # -> distFunc[(Join @@ Values[KeySelect[context["entityVariableRecordGroups"], MatchQ[{_, #}]]])[All, "Value"]]&, ivRowSpecIDs];
 
       ERTMonUnit[distributions, Join[context, <| "variableDistributions"->distributions |>]]
     ];
@@ -565,7 +616,7 @@ ERTMonFindVariableOutlierBoundaries[outlierParametersFunction_][xs_, context_] :
 
       outlierBoundaries =
           Association @
-              Map[ # -> outlierParametersFunction[Map[#["Value"] &, Flatten[Values[KeySelect[context["entityVariableRecordGroups"], MatchQ[{_, #}]]]]]]&, ivRowSpecIDs];
+          Map[ # -> outlierParametersFunction[Normal @ (Join @@ Values[KeySelect[context["entityVariableRecordGroups"], MatchQ[{_, #}]]])[All, "Value"]]&, ivRowSpecIDs];
 
       ERTMonUnit[outlierBoundaries, Join[context, <| "variableOutlierBoundaries"->outlierBoundaries |>]]
     ];
@@ -601,17 +652,16 @@ ERTMonGroupEntityVariableRecords[][xs_, context_] :=
         Return[$ERTMonFailure]
       ];
 
-      csVars = Values[ GetAssociation[context["computationSpecification"], "Variable"] ];
+      csVars = GetAssociation[context["computationSpecification"], "Variable"];
 
       ds = context["eventRecords"];
 
-      ds = ds[ Select[ MemberQ[ csVars, #Variable ]& ] ];
+      ds = Select[ds, MemberQ[csVars, #Variable]&];
 
-      dsTSGroups =
-          Query[GroupBy[{#["EntityID"], #["Variable"]} &], All, {"ObservationTime", "Value"}] @ ds;
-      tsGroups = Normal@dsTSGroups;
+      tsGroups = AggregateRows[ds, {"ObservationTime" -> Function[First[#ObservationTime]], "Value" -> Function[Mean[#Value]]}, {"EntityID", "Variable", "ObservationTime"}];
 
-      ERTMonUnit[xs, Join[context, <| "entityVariableRecordGroups"->tsGroups |>]]
+      tsGroups = KeyMap[Normal, GroupBy[tsGroups, {#EntityID, #Variable} &, #[All, {"ObservationTime", "Value"}]&]];
+      ERTMonUnit[xs, Join[context, <| "entityVariableRecordGroups" -> tsGroups |>]]
     ];
 
 ERTMonGroupEntityVariableRecords[___][__] :=
@@ -661,28 +711,23 @@ ERTMonEntityVariableGroupsToTimeSeries[zeroTimeArg:(_String|_?NumberQ|_DateObjec
          Then for each group of entity and variable records find the most recent measurement time and
          make a time series going back from that most recent time.
       *)
-      ts =
-          Map[
-            TimeSeries[
-              Transpose[{
-                Through[#["ObservationTime"]] -
-                    Which[
-                      zeroTime == "None",
-                      0,
+      offsets =
+       AggregateRows[#, "Offset" -> Function[
+            Which[
+                zeroTime == "None", 0,
+                zeroTime == "MinTime", Min[#ObservationTime],
+                zeroTime == "MaxTime", Max[#ObservationTime],
+                True, zeroTime
+             ]
+            ]][[1, 1]] & /@ context["entityVariableRecordGroups"];
 
-                      zeroTime == "MinTime",
-                      Min[Through[#["ObservationTime"]]],
+      ts = Association @
+          KeyValueMap[
+           Function[{k, tbl},
+            k -> TransformColumns[tbl,"ObservationTime" -> Function[#ObservationTime - offsets[k]]]
+           ], context["entityVariableRecordGroups"]];
 
-                      zeroTime == "MaxTime",
-                      Max[Through[#["ObservationTime"]]],
-
-                      True,
-                      zeroTime
-                    ],
-                Through[#["Value"]]}
-              ]
-            ] &,
-            context["entityVariableRecordGroups"]];
+      ts = TimeSeries[#[All, "ObservationTime"] -> #[All, "Value"]] & /@ ts;
 
       ERTMonUnit[ts, Join[context, <| "timeSeries"->ts |>]]
     ];
@@ -798,7 +843,7 @@ ERTMonAggregateTimeSeries[][xs_, context_] :=
       compSpec = context["computationSpecification"];
       ts = context["timeSeries"]; (* we can simply pass the context to AggregateBySpec instead of copy of "timeSeries". *)
 
-      If[ Length[Intersection[{"OutliersCount", "OutliersFraction"}, Normal[compSpec[Values,"AggregationFunction"]]]] > 0 &&
+      If[ Length[Intersection[{"OutliersCount", "OutliersFraction"}, GetTabularColumn[compSpec, "AggregationFunction"]]] > 0 &&
           !KeyExistsQ[context, "variableOutlierBoundaries"],
 
         Echo["Calculate outlier boundaries first.", "ERTMonTimeSeriesAggregation:"];
@@ -811,7 +856,7 @@ ERTMonAggregateTimeSeries[][xs_, context_] :=
               aAggrFuncs = Join[ aAggregationFunctionSpec, <| "OutliersCount" -> (OutliersCount[#, lu]&), "OutliersFraction" -> (OutliersFraction[#, lu]&) |> ];
               AggregateBySpec[ts, #, aAggrFuncs]
             ]&,
-            Normal[compSpec]
+            GetTabularAssociations[compSpec]
           ];
 
       ts = Join @@ ts;
@@ -851,12 +896,15 @@ ERTMonFindNormalizationValue[
         Return[$ERTMonFailure]
       ];
 
-      (* context["entityAttributes"] is a Dataset *)
-      allAttributes = Union[Normal[context["entityAttributes"][All, "Attribute"]]];
+      (* context["entityAttributes"] is a Tabular object. *)
+      allAttributes = Union[GetTabularColumn[context["entityAttributes"], "Attribute"]];
 
-      aEntityAttrValues = context["entityAttributes"][Select[#EntityID == entityID&]];
+      aEntityAttrValues = GetTabularSelectRows[context["entityAttributes"], #["EntityID"] == entityID &];
       If[ Length[aEntityAttrValues] > 0,
-        aEntityAttrValues = AssociationThread[ Normal[aEntityAttrValues[All,"Attribute"]], Normal[aEntityAttrValues[All,"Value"]] ]
+        aEntityAttrValues = AssociationThread[
+          GetTabularColumn[aEntityAttrValues, "Attribute"],
+          GetTabularColumn[aEntityAttrValues, "Value"]
+        ]
       ];
 
       If[ !KeyExistsQ[aAggregationFunctionSpec, normalizationFunction],
@@ -911,7 +959,13 @@ ERTMonFindNormalizationValue[
         normValue = aNVs[{variable, scope, aEntityAttrValues[scope]}],
 
         MemberQ[ allAttributes, scope ],
-        qEntityIDs = Union[Normal[context["entityAttributes"][ Select[#Attribute == scope && #Value == aEntityAttrValues[scope]&], "EntityID" ]]];
+        qEntityIDs = Union[GetTabularColumn[
+          GetTabularSelectRows[
+            context["entityAttributes"],
+            #["Attribute"] == scope && #["Value"] == aEntityAttrValues[scope] &
+          ],
+          "EntityID"
+        ]];
         qTS = KeySelect[ context["timeSeries"], MemberQ[ qEntityIDs, #[[1]] ] && variable == #[[2]] & ];
         normValue = normFunc[ Flatten[ Map[ #["Values"]&, Values[qTS] ] ] ];
         aNVs = Join[ aNVs, <| {variable, scope, aEntityAttrValues[scope]} -> normValue |>],
@@ -983,7 +1037,12 @@ ERTMonNormalize[opts:OptionsPattern[]][xs_, context_] :=
          Fold[
            ERTMonBind[
              #1,
-             ERTMonFindNormalizationValue[#2[[1]], #2[[2]], compSpec[#2[[2]], "NormalizationScope"], compSpec[#2[[2]], "NormalizationFunction"], "Reuse"->reuseQ, "Append"->True]
+             ERTMonFindNormalizationValue[
+               #2[[1]], #2[[2]],
+               GetTabularSpecificationValue[compSpec, #2[[2]], "NormalizationScope"],
+               GetTabularSpecificationValue[compSpec, #2[[2]], "NormalizationFunction"],
+               "Reuse"->reuseQ, "Append"->True
+             ]
            ]&,
            ERTMonUnit[{}, Join[ context, <| "normalizationValues"->aNVs |> ]],
            Keys[ts]
@@ -1165,7 +1224,7 @@ WeatherEventRecords[
           wStations = Map[#[[2]] &, wStations, {2}];
           Join @@ MapThread[AssociationThread[#1, XXX] /. XXX -> #2 &, {wStations, citiesSpec}],
           (*ELSE*)
-          AssociationThread[citiesSpec, citiesSpec]   
+          AssociationThread[citiesSpec, citiesSpec]
         ];
 
       tsData = Association @ Flatten@Outer[{#1, #2} -> WeatherData[#1, #2, {dateRange[[1]], dateRange[[2]], "Day"}] &, Keys[aWStations], wProps, 1];
@@ -1179,7 +1238,7 @@ WeatherEventRecords[
         aWStations = KeyMap[StringRiffle[#,"_"]&, aWStations];
       ];
 
-      tsData = Select[tsData, MatchQ[#, _TemporalData] &];
+      tsData = Select[tsData, MatchQ[#, _TemporalData | _TimeSeries] &];
 
       If[ Length[tsData] == 0, Return[$Failed]];
 
@@ -1200,16 +1259,15 @@ WeatherEventRecords[
 
       entityAttributes =
           Dataset[KeyValueMap[Flatten[{#1, #2[[1]], #2[[-1]]}] &, aWStations]][All, AssociationThread[{"Station", "City", "Country"} -> #] &];
-   
+
       aKnownStations = Dispatch[Append[Thread[Union@Keys[tsData][[All, 1]] -> True], _String -> False]];
 
       entityAttributes = entityAttributes[Select[#Station /. aKnownStations &]];
 
-      entityAttributes = LongFormDataset[entityAttributes, "Station", {"City", "Country"}];
+      entityAttributes = PivotFromColumns[Tabular[entityAttributes], {"City", "Country"} -> {"Attribute", "Value"}];
+      entityAttributes = RenameColumns[entityAttributes, "Station" -> "EntityID"];
 
-      entityAttributes = entityAttributes[All, Association[{"EntityID" -> #Station, "Attribute" -> #Variable, "Value" -> #Value}] &];
-
-      <| "eventRecords"->eventRecords, "entityAttributes"->entityAttributes |>
+      <| "eventRecords" -> Tabular @ eventRecords, "entityAttributes" -> entityAttributes |>
     ];
 
 (*=========================================================*)
@@ -1223,8 +1281,8 @@ ERTMon /: MakeBoxes[obj_ERTMon, form : StandardForm] :=
         None, (*the next argument is the always visible properties*)
         If[KeyExistsQ[ctx, "eventRecords"],
           {
-            BoxForm`SummaryItem@{"Number of entities: ", If[KeyExistsQ[ctx, "entityAttributes"], Length @ Union @ Normal @ Map[#EntityID&, ctx["entityAttributes"]], None]},
-            BoxForm`SummaryItem@{"Number of variables: ",  If[KeyExistsQ[ctx, "eventRecords"], Length @ Union @ Normal @ Map[#Variable&, ctx["eventRecords"]], None]},
+            BoxForm`SummaryItem@{"Number of entities: ", If[KeyExistsQ[ctx, "entityAttributes"], Length @ Union @ GetTabularColumn[ctx["entityAttributes"], "EntityID"], None]},
+            BoxForm`SummaryItem@{"Number of variables: ",  If[KeyExistsQ[ctx, "eventRecords"], Length @ Union @ GetTabularColumn[ctx["eventRecords"], "Variable"], None]},
             BoxForm`SummaryItem@{"Number of event records: ", If[KeyExistsQ[ctx, "eventRecords"], Length @ ctx["eventRecords"], 0]}
           },
           (*ELSE*)
@@ -1232,7 +1290,7 @@ ERTMon /: MakeBoxes[obj_ERTMon, form : StandardForm] :=
         ],
         {
           If[KeyExistsQ[ctx, "computationSpecification"],
-            BoxForm`SummaryItem@{"Derived variables: ", Normal @ Keys @ ctx["computationSpecification"]},
+            BoxForm`SummaryItem@{"Derived variables: ", GetTabularColumn[ctx["computationSpecification"], "SpecificationID"]},
             Nothing
           ],
           BoxForm`SummaryItem@{"Value: ", Short @ ERTMonBind[obj, ERTMonTakeValue]}
