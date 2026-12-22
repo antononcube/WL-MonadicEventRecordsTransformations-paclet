@@ -46,3 +46,12 @@ No changes made. My plan would be:
    - Equality checks on the resulting time-series keys, normalization values, and contingency matrix values between legacy Dataset inputs and equivalent Tabular inputs.
 
 One implementation decision to settle first: the package’s minimum supported Wolfram version. `Tabular` and related APIs such as `ColumnKeys` are documented as experimental/newer functionality, so the paclet should explicitly require a version that provides them. `Tabular` supports named columns and direct keyed extraction, which fits these tables well. [Wolfram’s Tabular documentation](https://reference.wolfram.com/language/ref/Tabular.html) and [ColumnKeys documentation](https://reference.wolfram.com/language/ref/ColumnKeys.html) are the API baseline I would target.
+
+----
+
+## Testing
+
+```text
+I want to make a dozen of different test files for the Wolfram Language (WL) software monad "MonadicEventRecordsTransformations" -- aka ERTMon -- based R test files. 
+Study the R file "https://raw.githubusercontent.com/antononcube/ERTMon-R/refs/heads/master/R/SimpleTestDataCreation.R" and make the corresponding WL file "./Kernel/SimpleTestDataCreation.wl".
+```
