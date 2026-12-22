@@ -79,6 +79,7 @@ PacletObject[
           "AntonAntonov`MonadicEventRecordsTransformations`ERTMonSetTimeSeries",
           "AntonAntonov`MonadicEventRecordsTransformations`ERTMonSetValue",
           "AntonAntonov`MonadicEventRecordsTransformations`ERTMonSetVariableOutlierBoundaries",
+          "AntonAntonov`MonadicEventRecordsTransformations`ERTMonSimpleTestData",
           "AntonAntonov`MonadicEventRecordsTransformations`ERTMonSucceed",
           "AntonAntonov`MonadicEventRecordsTransformations`ERTMonTakeComputationSpecification",
           "AntonAntonov`MonadicEventRecordsTransformations`ERTMonTakeContext",
