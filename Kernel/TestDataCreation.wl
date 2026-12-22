@@ -9,16 +9,11 @@
    current Tabular-based ERTMon implementation.
 *)
 
-BeginPackage["AntonAntonov`MonadicEventRecordsTransformations`"];
+BeginPackage["AntonAntonov`MonadicEventRecordsTransformations`TestDataCreation`"];
 
-ERTMonSimpleTestData::usage =
-  "ERTMonSimpleTestData[] generates simple entity attributes, event records, and \
-computation-specification data for ERTMon. ERTMonSimpleTestData[nEntities, \
-nVariables, timeInterval, nTimeCells, randomStartTimesQ, variableFunction, \
-exportDirectory] returns an association with keys \"EntityAttributes\", \
-\"EventRecords\", and \"ComputationSpecification\". variableFunction can be \
-\"Constant\", \"Linear\", \"Random\", or a unary function. If exportDirectory \
-is a directory, three CSV files are written there.";
+Begin["`Private`"];
+
+Needs["AntonAntonov`MonadicEventRecordsTransformations`"];
 
 ERTMonSimpleTestData::nentities = "The number of entities (`1`) must be a positive number.";
 ERTMonSimpleTestData::nvariables = "The number of variables (`1`) must be a positive number.";
@@ -26,8 +21,6 @@ ERTMonSimpleTestData::ncells = "The number of time cells (`1`) must be a positiv
 ERTMonSimpleTestData::interval = "The time interval (`1`) must be positive.";
 ERTMonSimpleTestData::function = "variableFunction must be a unary function or one of \"Constant\", \"Linear\", or \"Random\"; received `1`.";
 ERTMonSimpleTestData::directory = "The export directory `1` does not exist; no CSV files were written.";
-
-Begin["`Private`"];
 
 ERTMonSimpleTestData[
   numberOfEntities_: 10,
