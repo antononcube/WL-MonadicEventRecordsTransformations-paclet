@@ -15,12 +15,24 @@ Begin["`Private`"];
 
 Needs["AntonAntonov`MonadicEventRecordsTransformations`"];
 
+Clear[ERTMonSimpleTestData];
+
 ERTMonSimpleTestData::nentities = "The number of entities (`1`) must be a positive number.";
 ERTMonSimpleTestData::nvariables = "The number of variables (`1`) must be a positive number.";
 ERTMonSimpleTestData::ncells = "The number of time cells (`1`) must be a positive number.";
-ERTMonSimpleTestData::interval = "The time interval (`1`) must be positive.";
-ERTMonSimpleTestData::function = "variableFunction must be a unary function or one of \"Constant\", \"Linear\", or \"Random\"; received `1`.";
-ERTMonSimpleTestData::directory = "The export directory `1` does not exist; no CSV files were written.";
+ERTMonSimpleTestData::intvl = "The time interval (`1`) must be positive.";
+ERTMonSimpleTestData::func = "variableFunction must be a unary function or one of \"Constant\", \"Linear\", or \"Random\"; received `1`.";
+ERTMonSimpleTestData::dir = "The export directory `1` does not exist; no CSV files were written.";
+
+ERTMonSimpleTestData[asc_?AssociationQ] :=
+    Block[{argNames, aDefaults, args},
+        argNames = {
+            "NumberOfEntities", "NumberOfVariables", "TimeInterval", "NumberOfTimeCells",
+            "RandomStartTimes", "VariableFunction", "ExportDirectoryName"};
+        aDefaults = AssociationThread[argNames, {10, 3, 900, 36, False, "Linear", None}];
+        args = Lookup[Join[aDefaults, asc], argNames];
+        ERTMonSimpleTestData @@ args
+    ];
 
 ERTMonSimpleTestData[
   numberOfEntities_: 10,
