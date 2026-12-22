@@ -727,7 +727,9 @@ ERTMonEntityVariableGroupsToTimeSeries[zeroTimeArg:(_String|_?NumberQ|_DateObjec
             k -> TransformColumns[tbl,"ObservationTime" -> Function[#ObservationTime - offsets[k]]]
            ], context["entityVariableRecordGroups"]];
 
+      (* This is faster in version 15.0 *)
       ts = TimeSeries[#[All, "ObservationTime"] -> #[All, "Value"]] & /@ ts;
+      (* ts = FromTabular[#, "TimeSeries", <|"TimeColumn" -> "ObservationTime", "ValueColumns" -> {"Value"}|>]& /@ ts; *)
 
       ERTMonUnit[ts, Join[context, <| "timeSeries"->ts |>]]
     ];
