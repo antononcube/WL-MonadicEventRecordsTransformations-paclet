@@ -55,3 +55,7 @@ One implementation decision to settle first: the package’s minimum supported W
 I want to make a dozen of different test files for the Wolfram Language (WL) software monad "MonadicEventRecordsTransformations" -- aka ERTMon -- based R test files. 
 Study the R file "https://raw.githubusercontent.com/antononcube/ERTMon-R/refs/heads/master/R/SimpleTestDataCreation.R" and make the corresponding WL file "./Kernel/SimpleTestDataCreation.wl".
 ```
+
+```text
+Examine the R test file [https://raw.githubusercontent.com/antononcube/ERTMon-R/refs/heads/master/tests/testthat/test_alignment_specifications.R](https://raw.githubusercontent.com/antononcube/ERTMon-R/refs/heads/master/tests/testthat/test_alignment_specifications.R) and create the corresponding test file in "./Tests".
+```
