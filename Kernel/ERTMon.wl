@@ -118,7 +118,9 @@ ProcessComputationSpecification[compSpecArg_?MatrixQ] :=
 
 
 aAggregationFunctionSpec = <|
-  "Max"->Max, "Mean"->Mean, "Range"-> (Max[#]-Min[#]&),
+  "Max"->Max, "MaxAbs"->(Max[Abs[#]]&),
+  "Mean"->Mean, "Median"->Median,
+  "Range"->(Max[#]-Min[#]&),
   "StandardDeviation"->StandardDeviation, "InterquartileRange"->InterquartileRange,
   "Count"->Length, "None"->Identity,
   "OutliersCount"->OutliersCount, "OutliersFraction"->OutliersFraction |>;
